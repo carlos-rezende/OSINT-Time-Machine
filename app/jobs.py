@@ -1,15 +1,22 @@
 """Job store para recon assincrono."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 _jobs: dict[str, dict] = {}
+
+# Limite do store em memória: sem isso o dict cresce indefinidamente e vaza
+# memória em execuções longas. Ao exceder, remove os jobs mais antigos.
+MAX_JOBS = 1000
 
 
 def create_job(domain: str) -> str:
     """Cria job e retorna ID."""
     job_id = str(uuid.uuid4())[:8]
+    while len(_jobs) >= MAX_JOBS:
+        # dict preserva ordem de inserção: descarta o mais antigo.
+        _jobs.pop(next(iter(_jobs)))
     _jobs[job_id] = {
         "id": job_id,
         "domain": domain,
@@ -17,7 +24,7 @@ def create_job(domain: str) -> str:
         "progress": 0,
         "result": None,
         "error": None,
-        "created_at": datetime.utcnow().isoformat(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
     }
     return job_id
 
