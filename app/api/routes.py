@@ -1,5 +1,7 @@
 """Rotas da API FastAPI."""
 
+import re
+
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from app.agents.recon_agent import run_recon
@@ -8,6 +10,19 @@ from app.jobs import create_job, get_job, update_job
 from app.models.recon_models import TimelineRequest, TimelineResponse
 
 router = APIRouter(prefix="/recon", tags=["recon"])
+
+# Valida um nome de domínio (labels RFC 1035). Evita que entradas arbitrárias
+# (com barras, espaços, etc.) sigam para as URLs de coleta a jusante.
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$"
+)
+
+
+def _validate_domain(raw: str) -> str:
+    domain = (raw or "").strip().lower()
+    if not _DOMAIN_RE.match(domain):
+        raise HTTPException(status_code=400, detail="Domínio inválido")
+    return domain
 
 
 async def _run_recon_background(job_id: str, domain: str):
@@ -28,10 +43,7 @@ async def _run_recon_background(job_id: str, domain: str):
 @router.post("/timeline", response_model=TimelineResponse)
 async def get_timeline(request: TimelineRequest, background_tasks: BackgroundTasks):
     """Gera Attack Surface Timeline. Usa cache para domínios recentes."""
-    domain = request.domain.strip().lower()
-
-    if not domain or "." not in domain:
-        raise HTTPException(status_code=400, detail="Domínio inválido")
+    domain = _validate_domain(request.domain)
 
     cache_key = f"timeline:{domain}"
     cached = await get_cached(cache_key)
@@ -54,9 +66,7 @@ async def get_timeline(request: TimelineRequest, background_tasks: BackgroundTas
 @router.post("/timeline/async")
 async def get_timeline_async(request: TimelineRequest, background_tasks: BackgroundTasks):
     """Inicia recon em background. Use GET /recon/jobs/{job_id} para obter resultado."""
-    domain = request.domain.strip().lower()
-    if not domain or "." not in domain:
-        raise HTTPException(status_code=400, detail="Domínio inválido")
+    domain = _validate_domain(request.domain)
 
     job_id = create_job(domain)
     background_tasks.add_task(_run_recon_background, job_id, domain)
